@@ -20,6 +20,35 @@ jobs:
           channel: stable
           cache: true
 
+      # حفظ ملفات Gradle بين المرات عشان ما ينزلهاش من النت كل مرة
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # استخدام نسخة جوجل من Maven Central بدل السيرفر اللي بيرفض (429)
+      - name: Use Maven mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle << 'EOF'
+          def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              maven { url mirrorUrl }
+              google()
+              gradlePluginPortal()
+            }
+          }
+          allprojects {
+            buildscript.repositories { maven { url mirrorUrl } }
+            repositories { maven { url mirrorUrl } }
+          }
+          EOF
+
       - name: Generate Android platform files
         run: |
           mkdir -p /tmp/src
@@ -34,7 +63,15 @@ jobs:
 
       - run: flutter pub get
 
-      - run: flutter build apk --release
+      # إعادة المحاولة 3 مرات مع انتظار دقيقة لو السيرفر رفض
+      - name: Build APK
+        run: |
+          for i in 1 2 3; do
+            flutter build apk --release && exit 0
+            echo "فشل البناء، محاولة رقم $i — انتظار 60 ثانية..."
+            sleep 60
+          done
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:
