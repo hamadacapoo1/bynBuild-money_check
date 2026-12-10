@@ -46,6 +46,19 @@ class Product {
       );
 }
 
+class Item {
+  String name;
+  double price;
+  Item(this.name, this.price);
+  Map<String, dynamic> toJson() => {'name': name, 'price': price};
+  factory Item.fromJson(Map<String, dynamic> j) => Item(
+        (j['name'] ?? 'منتج').toString(),
+        (j['price'] as num).toDouble(),
+      );
+}
+
+String norm(String s) => s.trim().toLowerCase();
+
 class MoneyApp extends StatelessWidget {
   const MoneyApp({super.key});
   @override
@@ -70,6 +83,8 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   Map<String, int> counts = {};
   List<Product> products = [];
+  List<Item> catalog = [];
+  String search = '';
   int tab = 0;
   bool loaded = false;
   SharedPreferences? prefs;
@@ -94,6 +109,17 @@ class _HomeState extends State<Home> {
             .map((e) => Product.fromJson(Map<String, dynamic>.from(e)))
             .toList();
       }
+      final cat = prefs!.getString('catalog');
+      if (cat != null) {
+        catalog = (jsonDecode(cat) as List)
+            .map((e) => Item.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      } else {
+        // أول مرة: المنتجات القديمة تتحفظ تلقائي
+        for (final x in products) {
+          if (_findItem(x.name) == null) catalog.add(Item(x.name, x.price));
+        }
+      }
     } catch (_) {}
     if (mounted) setState(() => loaded = true);
   }
@@ -103,6 +129,8 @@ class _HomeState extends State<Home> {
       prefs?.setString('counts', jsonEncode(counts));
       prefs?.setString(
           'products', jsonEncode(products.map((e) => e.toJson()).toList()));
+      prefs?.setString(
+          'catalog', jsonEncode(catalog.map((e) => e.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -179,6 +207,7 @@ class _HomeState extends State<Home> {
     final pr = TextEditingController(text: p == null ? '' : fmt(p.price));
     final q = TextEditingController(text: p == null ? '1' : '${p.qty}');
     String? err;
+    bool saveIt = true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -203,6 +232,13 @@ class _HomeState extends State<Home> {
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(labelText: 'الكمية'),
               ),
+              if (p == null)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: saveIt,
+                  onChanged: (v) => setD(() => saveIt = v ?? false),
+                  title: const Text('احفظه في المنتجات المحفوظة'),
+                ),
               if (err != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -239,12 +275,304 @@ class _HomeState extends State<Home> {
     update(() {
       if (p == null) {
         products.add(Product(name, price, qty, true));
+        if (saveIt && _findItem(name) == null) {
+          catalog.add(Item(name, price));
+        }
       } else {
         p.name = name;
         p.price = price;
         p.qty = qty;
       }
     });
+  }
+
+  Item? _findItem(String name) {
+    for (final i in catalog) {
+      if (norm(i.name) == norm(name)) return i;
+    }
+    return null;
+  }
+
+  Product? _findProduct(String name) {
+    for (final p in products) {
+      if (norm(p.name) == norm(name)) return p;
+    }
+    return null;
+  }
+
+  int _qtyInList(Item it) => _findProduct(it.name)?.qty ?? 0;
+
+  void _addToList(Item it) {
+    update(() {
+      final p = _findProduct(it.name);
+      if (p == null) {
+        products.add(Product(it.name, it.price, 1, true));
+      } else {
+        p.qty++;
+        p.buy = true;
+      }
+    });
+  }
+
+  List<Item> _filtered(String q) {
+    final list = q.trim().isEmpty
+        ? List<Item>.from(catalog)
+        : catalog.where((i) => norm(i.name).contains(norm(q))).toList();
+    list.sort((a, b) => a.name.compareTo(b.name));
+    return list;
+  }
+
+  // إضافة / تعديل منتج محفوظ
+  Future<void> _itemDialog([Item? it]) async {
+    final n = TextEditingController(text: it?.name ?? '');
+    final pr = TextEditingController(text: it == null ? '' : fmt(it.price));
+    String? err;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text(it == null ? 'حفظ منتج جديد' : 'تعديل منتج محفوظ'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(
+                controller: n,
+                autofocus: it == null,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(labelText: 'اسم المنتج'),
+              ),
+              TextField(
+                controller: pr,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'السعر'),
+              ),
+              if (err != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(err!, style: const TextStyle(color: Colors.red)),
+                ),
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () {
+                final name = n.text.trim();
+                final price = parseNum(pr.text);
+                final same = _findItem(name);
+                if (name.isEmpty) {
+                  setD(() => err = 'اكتب اسم المنتج');
+                } else if (price == null || price < 0) {
+                  setD(() => err = 'اكتب السعر صح');
+                } else if (same != null && same != it) {
+                  setD(() => err = 'المنتج ده محفوظ قبل كده');
+                } else {
+                  Navigator.pop(ctx, true);
+                }
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final name = n.text.trim();
+    final price = parseNum(pr.text)!;
+    update(() {
+      if (it == null) {
+        catalog.add(Item(name, price));
+      } else {
+        // تحديث السعر والاسم في قائمة المشتريات كمان
+        final p = _findProduct(it.name);
+        if (p != null) {
+          p.name = name;
+          p.price = price;
+        }
+        it.name = name;
+        it.price = price;
+      }
+    });
+  }
+
+  // نافذة الاختيار من المنتجات المحفوظة
+  Future<void> _pickSheet() async {
+    String q = '';
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final list = _filtered(q);
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.8,
+            child: Padding(
+              padding: EdgeInsets.only(
+                  left: 12,
+                  right: 12,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: Column(children: [
+                const Text('اختار من المنتجات المحفوظة',
+                    style:
+                        TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                TextField(
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    hintText: 'ابحث عن منتج',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  onChanged: (v) => setS(() => q = v),
+                ),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: list.isEmpty
+                      ? Center(
+                          child: Text(
+                            catalog.isEmpty
+                                ? 'مفيش منتجات محفوظة لسه\nروح لصفحة "المحفوظة" وضيف منتجاتك'
+                                : 'مفيش منتج بالاسم ده',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 16),
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: list.length,
+                          itemBuilder: (c, i) {
+                            final it = list[i];
+                            final inList = _qtyInList(it);
+                            return Card(
+                              child: ListTile(
+                                onTap: () {
+                                  _addToList(it);
+                                  setS(() {});
+                                },
+                                title: Text(it.name,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600)),
+                                subtitle: Text('${fmt(it.price)} جنيه'),
+                                trailing: inList > 0
+                                    ? CircleAvatar(
+                                        radius: 16,
+                                        child: Text('$inList'))
+                                    : const Icon(Icons.add_shopping_cart),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await _productDialog();
+                      },
+                      icon: const Icon(Icons.edit),
+                      label: const Text('منتج مش محفوظ'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('تم'),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 10),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // ---------- المنتجات المحفوظة ----------
+  Widget _catalogTab() {
+    final list = _filtered(search);
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        child: TextField(
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            hintText: 'ابحث في المنتجات المحفوظة',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          onChanged: (v) => setState(() => search = v),
+        ),
+      ),
+      Expanded(
+        child: list.isEmpty
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    catalog.isEmpty
+                        ? 'مفيش منتجات محفوظة\nاضغط + واحفظ منتجاتك وأسعارها مرة واحدة'
+                        : 'مفيش منتج بالاسم ده',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 18),
+                  ),
+                ),
+              )
+            : ListView.builder(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 90),
+                itemCount: list.length,
+                itemBuilder: (ctx, i) {
+                  final it = list[i];
+                  final inList = _qtyInList(it);
+                  return Dismissible(
+                    key: ObjectKey(it),
+                    background: Container(
+                      color: Colors.red,
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: const Icon(Icons.delete, color: Colors.white),
+                    ),
+                    secondaryBackground: Container(
+                      color: Colors.red,
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: const Icon(Icons.delete, color: Colors.white),
+                    ),
+                    confirmDismiss: (_) =>
+                        _confirm('تمسح "${it.name}" من المنتجات المحفوظة؟'),
+                    onDismissed: (_) => update(() => catalog.remove(it)),
+                    child: Card(
+                      child: ListTile(
+                        onTap: () => _itemDialog(it),
+                        title: Text(it.name,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text('${fmt(it.price)} جنيه'),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (inList > 0)
+                            Text('في القائمة: $inList  ',
+                                style: TextStyle(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary)),
+                          IconButton.filledTonal(
+                            tooltip: 'أضف للمشتريات',
+                            onPressed: () => _addToList(it),
+                            icon: const Icon(Icons.add_shopping_cart),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  );
+                },
+              ),
+      ),
+    ]);
   }
 
   // ---------- الفلوس ----------
@@ -323,7 +651,7 @@ class _HomeState extends State<Home> {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
-          child: Text('مفيش منتجات لسه\nاضغط + وضيف أول منتج',
+          child: Text('قائمة المشتريات فاضية\nاضغط \"أضف\" واختار من منتجاتك المحفوظة',
               textAlign: TextAlign.center, style: TextStyle(fontSize: 18)),
         ),
       );
@@ -475,7 +803,7 @@ class _HomeState extends State<Home> {
     if (!loaded) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    final pages = [_moneyTab(), _productsTab(), _resultTab()];
+    final pages = [_moneyTab(), _catalogTab(), _productsTab(), _resultTab()];
     return Scaffold(
       appBar: AppBar(
         title: const Text('حاسبة الفلوس'),
@@ -484,13 +812,18 @@ class _HomeState extends State<Home> {
             onSelected: (v) async {
               if (v == 0 && await _confirm('تصفّر كل الفئات؟')) {
                 update(() => counts.clear());
-              } else if (v == 1 && await _confirm('تمسح كل المنتجات؟')) {
+              } else if (v == 1 &&
+                  await _confirm('تفضّي قائمة المشتريات؟\n(المنتجات المحفوظة مش هتتمسح)')) {
                 update(() => products.clear());
+              } else if (v == 2 &&
+                  await _confirm('تمسح كل المنتجات المحفوظة؟')) {
+                update(() => catalog.clear());
               }
             },
             itemBuilder: (c) => const [
               PopupMenuItem(value: 0, child: Text('تصفير الفلوس')),
-              PopupMenuItem(value: 1, child: Text('مسح كل المنتجات')),
+              PopupMenuItem(value: 1, child: Text('تفضية قائمة المشتريات')),
+              PopupMenuItem(value: 2, child: Text('مسح المنتجات المحفوظة')),
             ],
           ),
         ],
@@ -498,11 +831,17 @@ class _HomeState extends State<Home> {
       body: pages[tab],
       floatingActionButton: tab == 1
           ? FloatingActionButton.extended(
-              onPressed: () => _productDialog(),
+              onPressed: () => _itemDialog(),
               icon: const Icon(Icons.add),
-              label: const Text('منتج'),
+              label: const Text('منتج جديد'),
             )
-          : null,
+          : tab == 2
+              ? FloatingActionButton.extended(
+                  onPressed: _pickSheet,
+                  icon: const Icon(Icons.add_shopping_cart),
+                  label: const Text('أضف'),
+                )
+              : null,
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
         _summaryBar(),
         NavigationBar(
@@ -514,9 +853,13 @@ class _HomeState extends State<Home> {
                 selectedIcon: Icon(Icons.payments),
                 label: 'الفلوس'),
             NavigationDestination(
+                icon: Icon(Icons.inventory_2_outlined),
+                selectedIcon: Icon(Icons.inventory_2),
+                label: 'المحفوظة'),
+            NavigationDestination(
                 icon: Icon(Icons.shopping_cart_outlined),
                 selectedIcon: Icon(Icons.shopping_cart),
-                label: 'المنتجات'),
+                label: 'المشتريات'),
             NavigationDestination(
                 icon: Icon(Icons.fact_check_outlined),
                 selectedIcon: Icon(Icons.fact_check),

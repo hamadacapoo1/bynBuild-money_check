@@ -63,6 +63,12 @@ jobs:
           sed -i 's#mavenCentral()#maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n        mavenCentral()#' android/build.gradle.kts
           cat android/build.gradle.kts
 
+      # توقيع ثابت: كل نسخة جديدة تتثبت فوق القديمة بدون مسح
+      - name: Fixed signing key
+        run: |
+          mkdir -p ~/.android
+          cp signing/app.keystore ~/.android/debug.keystore
+
       - run: flutter pub get
 
       # إعادة المحاولة 3 مرات مع انتظار دقيقة لو السيرفر رفض
