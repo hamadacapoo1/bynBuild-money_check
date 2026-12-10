@@ -42,10 +42,9 @@ jobs:
               google()
               gradlePluginPortal()
             }
-          }
-          allprojects {
-            buildscript.repositories { maven { url mirrorUrl } }
-            repositories { maven { url mirrorUrl } }
+            settings.dependencyResolutionManagement.repositories {
+              maven { url mirrorUrl }
+            }
           }
           EOF
 
@@ -60,6 +59,9 @@ jobs:
           cp -r /tmp/src/lib lib
           cp /tmp/src/pubspec.yaml pubspec.yaml
           sed -i 's/android:label="[^"]*"/android:label="حاسبة الفلوس"/' android/app/src/main/AndroidManifest.xml
+          # إضافة السيرفر البديل لمكتبات البرنامج نفسه
+          sed -i 's#mavenCentral()#maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n        mavenCentral()#' android/build.gradle.kts
+          cat android/build.gradle.kts
 
       - run: flutter pub get
 
